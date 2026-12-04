@@ -8,13 +8,13 @@ La détection se fait en deux temps : des règles statiques d'abord, puis un age
 
 ## Prérequis
 
-| Outil | Version testée | Rôle |
-|---|---|---|
-| Node.js | 20+ | application Nuxt |
-| pnpm | 10+ | gestionnaire de paquets |
-| Python | 3.10+ | agent d'audit (aucune dépendance externe) |
-| git | - | clonage des dépôts à auditer |
-| [Ollama](https://ollama.com) | - | modèle local *(optionnel)* |
+| Outil | Rôle |
+|------|
+| Node.js application Nuxt |
+| pnpm | gestionnaire de paquets |
+| Python |  agent d'audit (aucune dépendance externe) |
+| git | clonage des dépôts à auditer |
+| [Ollama](https://ollama.com) |  modèle local *(optionnel)* |
 
 ## Lancement
 

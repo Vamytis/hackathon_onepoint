@@ -1,0 +1,51 @@
+# Nuxt dev/build outputs
+.output
+.data
+.nuxt
+.nitro
+.cache
+.vite
+.turbo
+.parcel-cache
+dist
+coverage
+*.tsbuildinfo
+*.cache
+.eslintcache
+
+# Generated audit reports
+rapports/
+
+# Node dependencies
+node_modules
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+.hypothesis/
+.tox/
+.nox/
+.venv/
+venv/
+.audit_cache/
+agent/work/
+
+# Logs
+logs
+*.log
+
+# Misc
+.DS_Store
+.fleet
+.idea
+
+# Local env files
+.env
+.env.*
+!.env.example
