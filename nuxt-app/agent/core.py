@@ -152,11 +152,16 @@ def build_prompt(ax, rel, start, lines):
     return (
         f"Tu es un auditeur de code. Axe unique : {ax.LABEL}. Fichier : {rel}.\n"
         f"Pistes : {ax.HINTS}.\n"
+        f"HORS SUJET pour cet axe (ne pas signaler) : {getattr(ax, 'EXCLUDE', 'les autres axes')}.\n"
         "N'utilise aucun outil, ne modifie aucun fichier : analyse uniquement le code ci-dessous.\n"
-        "Ne signale que des problèmes concrets visibles dans ce code. "
+        "Ne signale que des problèmes concrets visibles dans ce code. Ne signale jamais une ligne "
+        "require/import seule, une accolade, une ligne vide, ni une hypothèse non visible dans le code.\n"
+        "Le champ correction est une action concrète commençant par un verbe à l'infinitif "
+        "(ex. « Utiliser des requêtes paramétrées »), jamais une recopie des pistes ci-dessus.\n"
+        "Sévérité : critique = exploitable ou bloquant, majeure = impact réel, mineure = amélioration.\n"
         "Réponds UNIQUEMENT par un tableau JSON (pas de texte autour), [] si rien. "
         'Élément : {"ligne": <numéro>, "titre": "<court>", "severite": "critique|majeure|mineure", '
-        '"correction": "<piste courte>"}.\n'
+        '"correction": "<action>"}.\n'
         f"Code :\n{numbered}\n"
     )
 
@@ -297,6 +302,20 @@ def render_report(repo_name, findings, meta, axes):
         for f in crit[:10]:
             loc = f"{f['fichier']}:{f['ligne']}" if f["ligne"] else f["fichier"]
             L.append(f"- **{f['titre']}** - `{loc}`")
+    rv = meta.get("review")
+    if rv:
+        L += ["", "## Contrôle qualité du rapport", "",
+              f"- Constats bruts (statique + agent) : {rv['bruts']}",
+              f"- Rejetés par les garde-fous (ligne vide, simple import, hors axe) : {rv['rejetes_garde_fou']}",
+              f"- Doublons supprimés : {rv['doublons_supprimes']}",
+              f"- Reclassés dans le bon axe : {rv['reclasses']}",
+              f"- Corrections réécrites : {rv['corrections_reecrites']}",
+              f"- Relecture IA : {rv['tours_relecture']} tour(s), {rv['relus']} relecture(s), "
+              f"{rv['rejetes_relecture']} faux positif(s) rejeté(s)",
+              f"- Constats retenus : {rv['final']}"]
+        res = rv.get("problemes_residuels") or []
+        L.append(f"- Défauts résiduels détectés par le contrôle final : {len(res) or 'aucun'}")
+        L += [f"  - {r}" for r in res[:15]]
     for ax in axes:
         items = [f for f in findings if f["axe"] == ax.KEY]
         L += ["", f"## {ax.LABEL} ({len(items)})", ""]
@@ -307,5 +326,8 @@ def render_report(repo_name, findings, meta, axes):
             L += [f"### [{f['severite'].upper()}] {f['titre']}", "", f"- Fichier : `{loc}`"]
             if f["extrait"]:
                 L.append(f"- Extrait : `{f['extrait'].replace('`', chr(39))}`")
-            L += [f"- Piste de correction : {f['correction']}", f"- Détecté par : {f['source']}", ""]
+            L += [f"- Piste de correction : {f['correction']}", f"- Détecté par : {f['source']}"]
+            if f.get("revue"):
+                L.append(f"- Relecture : {f['revue']}")
+            L.append("")
     return "\n".join(L) + "\n"

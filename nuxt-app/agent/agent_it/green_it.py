@@ -7,6 +7,9 @@ KEY = "green"
 LABEL = "Green IT"
 HINTS = ("assets trop lourds, dépendances inutiles, requêtes réseau inutiles ou répétées, "
          "boucles coûteuses, polices et scripts tiers superflus")
+EXCLUDE = ("TOUTE la sécurité (injections, secrets, mots de passe, hachage, jetons, CVE, sérialisation) : "
+           "c'est un autre axe ; ne propose jamais d'affaiblir la cryptographie ; ne propose pas de "
+           "supprimer une fonctionnalité métier (envoi de mail, authentification)")
 
 RULES = core.rules([
     (r"fonts\.googleapis\.com", "mineure", "Police tierce chargée depuis Google Fonts",
@@ -21,6 +24,8 @@ RULES = core.rules([
     (r"\bsetInterval\s*\(", "mineure", "Traitement périodique (polling) potentiellement coûteux",
      "Vérifier la nécessité ; préférer événements/WebSocket ou allonger l'intervalle.",
      {".js", ".mjs", ".ts", ".html", ".ejs"}),
+    (r"limit\s*:\s*[\"']\d{2,}\s*mb[\"']", "mineure", "Taille maximale des requêtes excessive",
+     "Réduire la limite (ex. 100kb–1mb) au strict besoin de l'API.", {".js", ".mjs", ".ts"}),
 ])
 
 HEAVY_DEPS = {"moment": "Remplacer par Intl/date-fns ou dayjs",

@@ -6,7 +6,9 @@ import core
 KEY = "accessibilite"
 LABEL = "Accessibilité"
 HINTS = ("images sans alt, champs sans label, titres incohérents, contrastes, "
-         "éléments inutilisables au clavier, langue de la page")
+         "éléments inutilisables au clavier, langue de la page, liens non explicites (« cliquez ici »), "
+         "information portée par la couleur seule")
+EXCLUDE = "sécurité (XSS, CSP, URL, secrets), performance, poids des images, dépendances"
 
 H = core.HTML_EXT
 RULES = core.rules([

@@ -17,7 +17,7 @@ async function readJson<T>(p: string): Promise<T | null> {
 
 export async function createRun(i: RunInput): Promise<RunMeta> {
   const meta: RunMeta = { id: randomUUID(), repo: i.repo, axes: i.axes, model: i.model, noLlm: i.noLlm,
-    status: 'running', startedAt: new Date().toISOString() }
+    reviewRounds: i.reviewRounds, status: 'running', startedAt: new Date().toISOString() }
   const dir = join(dataDir(), meta.id)
   await mkdir(join(dir, 'out'), { recursive: true })
   await saveMeta(meta)
@@ -27,6 +27,7 @@ export async function createRun(i: RunInput): Promise<RunMeta> {
   const args = ['audit_agent.py', target, '--out', join(dir, 'out'), '--axes', i.axes.join(',')]
   args.push(...(i.noLlm ? ['--no-llm'] : ['--model', i.model]))
   if (i.maxCalls) args.push('--max-calls', String(i.maxCalls))
+  args.push('--review-rounds', String(i.reviewRounds))
 
   const log = createWriteStream(join(dir, 'log.txt'))
   const child = spawn(useRuntimeConfig().python, args, {

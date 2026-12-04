@@ -52,6 +52,27 @@ const pct = (axe: string, sev: string) => `${count(axe) ? (count(axe, sev) / cou
         </div>
       </section>
 
+      <section v-if="data.report.meta.review" class="mt-8 bg-white p-4" aria-labelledby="qc">
+        <h2 id="qc" class="text-lg font-semibold">Contrôle qualité du rapport</h2>
+        <p class="text-sm text-slate-600">
+          {{ data.report.meta.review.bruts }} constats bruts, {{ data.report.meta.review.final }} retenus après garde-fous
+          et {{ data.report.meta.review.tours_relecture }} tour(s) de relecture IA.
+        </p>
+        <dl class="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+          <div><dt class="text-slate-600">Rejetés (garde-fous)</dt><dd class="text-xl font-semibold">{{ data.report.meta.review.rejetes_garde_fou }}</dd></div>
+          <div><dt class="text-slate-600">Rejetés (relecture IA)</dt><dd class="text-xl font-semibold">{{ data.report.meta.review.rejetes_relecture }}</dd></div>
+          <div><dt class="text-slate-600">Doublons supprimés</dt><dd class="text-xl font-semibold">{{ data.report.meta.review.doublons_supprimes }}</dd></div>
+          <div><dt class="text-slate-600">Reclassés</dt><dd class="text-xl font-semibold">{{ data.report.meta.review.reclasses }}</dd></div>
+          <div><dt class="text-slate-600">Corrections réécrites</dt><dd class="text-xl font-semibold">{{ data.report.meta.review.corrections_reecrites }}</dd></div>
+        </dl>
+        <details v-if="data.report.meta.review.problemes_residuels.length" class="mt-3 text-sm">
+          <summary class="cursor-pointer">{{ data.report.meta.review.problemes_residuels.length }} défaut(s) résiduel(s) à vérifier à la main</summary>
+          <ul class="mt-2 list-disc pl-5">
+            <li v-for="(p, k) in data.report.meta.review.problemes_residuels" :key="k">{{ p }}</li>
+          </ul>
+        </details>
+      </section>
+
       <section class="mt-10" aria-labelledby="list">
         <h2 id="list" class="text-lg font-semibold">Détail</h2>
         <form class="mt-3 flex flex-wrap items-end gap-3" @submit.prevent>
@@ -87,7 +108,7 @@ const pct = (axe: string, sev: string) => `${count(axe) ? (count(axe, sev) / cou
               <p class="font-mono text-xs text-slate-600">{{ x.fichier }}<template v-if="x.ligne">:{{ x.ligne }}</template></p>
               <code v-if="x.extrait" class="mt-2 block overflow-x-auto rounded bg-slate-100 px-2 py-1 text-xs">{{ x.extrait }}</code>
               <p class="mt-2 text-sm"><strong>Correction :</strong> {{ x.correction }}</p>
-              <p class="mt-1 text-xs text-slate-600">Détecté par {{ x.source }}</p>
+              <p class="mt-1 text-xs text-slate-600">Détecté par {{ x.source }}<template v-if="x.revue"> · {{ x.revue }}</template></p>
             </div>
           </li>
         </ul>

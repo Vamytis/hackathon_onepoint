@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const form = reactive({ repo: '', axes: AXES_UI.map(a => a.key), model: 'ollama/qwen3.5:4b', noLlm: false })
+const form = reactive({ repo: '', axes: AXES_UI.map(a => a.key), model: 'ollama/qwen3.5:4b', noLlm: false, reviewRounds: 2 })
 const { data: runs } = await useFetch<RunSummary[]>('/api/runs', { default: () => [] })
 const busy = ref(false)
 const error = ref('')
@@ -40,6 +40,16 @@ async function submit() {
         <div>
           <label for="model" class="block text-sm font-medium">Modèle OpenCode</label>
           <input id="model" v-model="form.model" :disabled="form.noLlm" class="field mt-1" />
+        </div>
+        <div>
+          <label for="rounds" class="block text-sm font-medium">Tours de relecture IA du rapport</label>
+          <select id="rounds" v-model.number="form.reviewRounds" :disabled="form.noLlm" class="field mt-1" aria-describedby="rounds-help">
+            <option :value="0">0 : garde-fous seuls</option>
+            <option :value="1">1 : relecture simple</option>
+            <option :value="2">2 : relecture + revérification</option>
+            <option :value="3">3 : revérification approfondie</option>
+          </select>
+          <p id="rounds-help" class="mt-1 text-xs text-slate-600">Une IA relit chaque constat de l'agent, rejette les faux positifs et corrige axe, sévérité et correction ; les constats modifiés sont revérifiés au tour suivant.</p>
         </div>
         <p v-if="error" role="alert" class="text-sm text-red-800">{{ error }}</p>
         <button class="btn" :disabled="busy || !form.axes.length">{{ busy ? 'Lancement…' : "Lancer l'audit" }}</button>

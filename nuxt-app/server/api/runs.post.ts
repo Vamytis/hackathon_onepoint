@@ -6,5 +6,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Indiquez un dépôt et au moins un axe.' })
   }
   const model = /^[a-z][\w.:\/-]{0,79}$/i.test(b?.model ?? '') ? b!.model! : 'ollama/qwen3.5:4b'
-  return createRun({ repo, axes, model, noLlm: !!b?.noLlm, maxCalls: Math.max(0, Number(b?.maxCalls) || 0) })
+  const reviewRounds = Math.min(3, Math.max(0, Math.trunc(Number(b?.reviewRounds ?? 2)) || 0))
+  return createRun({ repo, axes, model, noLlm: !!b?.noLlm, maxCalls: Math.max(0, Number(b?.maxCalls) || 0), reviewRounds })
 })
