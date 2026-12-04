@@ -14,6 +14,7 @@ export const STATUS_UI: Record<string, { label: string; cls: string }> = {
   error: { label: 'Échec', cls: 'bg-red-100 text-red-900' }
 }
 export const axeLabel = (k: string) => AXES_UI.find(a => a.key === k)?.label ?? k
-export const repoName = (r: string) => r.replace(/\.git$/, '').split(/[\\/]/).filter(Boolean).pop() ?? r
+export const repoName = (r: string) => r.replace(/[\\/]+$/, '').replace(/\.git$/i, '')
+  .split(/[\\/]/).filter(Boolean).pop() || r
 export const fmtDate = (s: string) =>
   new Date(s).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris' })

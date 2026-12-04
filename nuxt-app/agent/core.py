@@ -3,6 +3,7 @@
 """
 Socle commun de l'agent d'audit
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -63,13 +64,13 @@ def json_line(text: str, key: str):
 # --------------------------------------------------------------------------- #
 # 1. EXPLORER
 # --------------------------------------------------------------------------- #
-def prepare_repo(target: str) -> Path:
+def prepare_repo(target: str, work_dir: Path | None = None) -> Path:
     if target.startswith(("http://", "https://", "git@")):
         name = target.rstrip("/").split("/")[-1].removesuffix(".git")
-        dest = HERE / "work" / name
+        dest = (work_dir.resolve() / name) if work_dir else HERE / "work" / name
         if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["git", "clone", "--depth", "1", target, str(dest)], check=True)
+            subprocess.run(["git", "clone", "--depth", "1", "--", target, str(dest)], check=True)
         return dest
     p = Path(target).resolve()
     if not p.is_dir():
@@ -91,6 +92,22 @@ def list_tracked(repo: Path):
         for n in names:
             files.append(Path(root, n).relative_to(repo))
     return files
+
+
+def scrape_ecoindex(url: str):
+    try:
+        from ecoindex.scraper import EcoindexScraper
+    except ModuleNotFoundError as error:
+        if error.name not in {"ecoindex", "ecoindex.scraper"}:
+            raise
+        raise RuntimeError(
+            "EcoIndex Scraper est absent de l’interpréteur Python utilisé. "
+            "Utilisez Python 3.10–3.12, installez agent/requirements.txt, "
+            "puis lancez « python -m camoufox fetch » et configurez PYTHON_BIN."
+        ) from error
+
+    result = asyncio.run(EcoindexScraper(url=url).get_page_analysis())
+    return result.model_dump(mode="json")
 
 
 def is_skipped(rel: Path) -> bool:
@@ -215,8 +232,8 @@ class Agent:
             r = subprocess.run([self.bin, "run", "--model", self.model, prompt], cwd=self.repo,
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
                                timeout=timeout, env=self.env)
-            if r.returncode != 0 and not r.stdout.strip():
-                raise RuntimeError(r.stderr.strip()[:200])
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr.strip() or r.stdout.strip())[:200] or f"code {r.returncode}")
             cf.write_text(r.stdout, encoding="utf-8")
             self.failures = 0
             return r.stdout

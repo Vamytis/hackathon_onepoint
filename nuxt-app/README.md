@@ -1,75 +1,34 @@
-# Nuxt Minimal Starter
+# Auditify
 
-Look at the [Nuxt documentation](https://nuxt.com/docs/getting-started/introduction) to learn more.
+Application Nuxt pour auditer un dépôt GitHub public ou un dossier local, suivre les constats et comparer les audits d’un même projet.
 
-## Setup
+## Prérequis
 
-Make sure to install dependencies:
+- Node.js et pnpm
+- Python 3.10 à 3.12 pour EcoIndex Scraper
+- Git installé et accessible dans le `PATH` pour cloner les dépôts GitHub
+- OpenCode accessible dans le `PATH` et le fournisseur/modèle configuré dans `agent/opencode.json` pour l’analyse IA
 
-```bash
-# npm
-npm install
+## Installation
 
-# pnpm
+```sh
 pnpm install
-
-# yarn
-yarn install
-
-# bun
-bun install
+python3.12 -m pip install -r agent/requirements.txt
+python3.12 -m camoufox fetch
 ```
 
-## Development Server
+Le navigateur Camoufox est utilisé par EcoIndex Scraper. La mesure EcoIndex reste facultative : elle est lancée uniquement si une URL HTTPS de site est renseignée dans le formulaire d’audit.
 
-Start the development server on `http://localhost:3000`:
+## Développement
 
-```bash
-# npm
-npm run dev
-
-# pnpm
-pnpm dev
-
-# yarn
-yarn dev
-
-# bun
-bun run dev
+```sh
+PYTHON_BIN=python3.12 pnpm dev
 ```
 
-## Production
+Les rapports et journaux sont stockés sous `.data/runs/projects/<projet>/<audit>/`. Les sources envoyées par upload ou clonées depuis GitHub sont supprimées à la fin de l’analyse.
 
-Build the application for production:
+Le processus d’audit utilise l’interpréteur défini par `PYTHON_BIN`. EcoIndex Scraper n’est pas compatible avec Python 3.13 ou supérieur : le paquet et Camoufox doivent être installés avec le même Python 3.10–3.12. Si `ecoindex` est introuvable, relancez les commandes d’installation ci-dessus puis démarrez Nuxt avec `PYTHON_BIN=python3.12`.
 
-```bash
-# npm
-npm run build
+Les dépôts GitHub doivent être publics et utiliser une URL HTTPS au format `https://github.com/proprietaire/depot`. Les dossiers uploadés sont limités à 30 Mo et 3 000 fichiers.
 
-# pnpm
-pnpm build
-
-# yarn
-yarn build
-
-# bun
-bun run build
-```
-
-Locally preview production build:
-
-```bash
-# npm
-npm run preview
-
-# pnpm
-pnpm preview
-
-# yarn
-yarn preview
-
-# bun
-bun run preview
-```
-
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+Le nom de projet sert à regrouper les imports GitHub et dossier local. Gardez le même nom lors des deux imports. Sur un constat, l’assistant IA peut générer une analyse et un patch à partir des informations conservées dans le rapport; il ne modifie aucun fichier automatiquement.

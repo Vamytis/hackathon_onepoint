@@ -13,5 +13,5 @@ export default defineNuxtConfig({
 		agentDir: process.env.AGENT_DIR || "",
 		dataDir: process.env.DATA_DIR || "",
 	},
-	app: { head: { title: "Audit de dépôt", htmlAttrs: { lang: "fr" } } },
+	app: { head: { title: "Auditify", htmlAttrs: { lang: "fr" } } },
 });
