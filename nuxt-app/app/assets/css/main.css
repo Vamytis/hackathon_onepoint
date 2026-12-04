@@ -418,68 +418,6 @@ html,
 .status-done { background: #dff0dc; color: #204923; }
 .status-error { background: #fbe0d8; color: #7d1d0a; }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --audit-page: #131a21;
-    --audit-frame: #0d0d0f;
-    --audit-surface: #232327;
-    --audit-panel: #2c2c31;
-    --audit-ink: #f4f1ea;
-    --audit-muted: #b8b4ab;
-    --audit-line: #8d8a84;
-    --audit-rule: color-mix(in srgb, var(--audit-ink) 18%, transparent);
-  }
-
-  .brand-name,
-  .header-brand,
-  .page-title,
-  .section-title,
-  .field,
-  .stat-chip,
-  .stat-chip span,
-  .check-card,
-  .advanced-settings summary,
-  .metric-label,
-  .metric-value,
-  .diff-tile strong { color: var(--audit-ink); }
-
-  .text-slate-950,
-  .text-slate-900,
-  .text-slate-800,
-  .text-slate-700 { color: var(--audit-ink); }
-
-  .text-slate-600,
-  .text-slate-500,
-  .text-slate-400 { color: var(--audit-muted); }
-
-  .bg-white,
-  .bg-slate-50,
-  .bg-slate-100,
-  .bg-slate-200 { background-color: var(--audit-panel); }
-
-  .border-slate-100,
-  .border-slate-200,
-  .border-slate-300 { border-color: var(--audit-line); }
-
-  .brand-caption,
-  .field-help,
-  .metric-note { color: var(--audit-muted); }
-
-  .surface-card,
-  .project-group,
-  .field,
-  .stat-chip,
-  .check-card,
-  .diff-tile { background-color: var(--audit-panel); }
-
-  .stat-chip:first-child { background: color-mix(in srgb, var(--audit-yellow) 78%, #2c2c31); }
-  .stat-chip:last-child { background: color-mix(in srgb, var(--audit-purple) 70%, #2c2c31); }
-  .severity-minor { background: var(--audit-panel); color: var(--audit-ink); }
-  .status-done { background: #29432b; color: #d9f0d7; }
-  .status-error { background: #55251b; color: #ffe4dc; }
-}
-
 @media (max-width: 800px) {
   .app-viewport { padding: clamp(8px, 2vw, 16px); }
   .audit-frame {
