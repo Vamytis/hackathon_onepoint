@@ -13,6 +13,9 @@ coverage
 *.cache
 .eslintcache
 
+# Generated audit reports
+rapports/
+
 # Node dependencies
 node_modules
 
