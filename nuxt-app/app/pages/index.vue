@@ -5,8 +5,7 @@ const form = reactive({
   projectName: '',
   axes: AXES_UI.map(axis => axis.key),
   model: 'ollama/qwen3.5:4b',
-  noLlm: false,
-  ecoindexUrl: ''
+  noLlm: false
 })
 const selectedFiles = ref<File[]>([])
 const { data: runs, refresh } = await useFetch<RunSummary[]>('/api/runs', { default: () => [] })
@@ -31,7 +30,6 @@ function restorePreferences() {
     }
     if (typeof value.model === 'string') form.model = value.model
     if (typeof value.noLlm === 'boolean') form.noLlm = value.noLlm
-    if (typeof value.ecoindexUrl === 'string') form.ecoindexUrl = value.ecoindexUrl
   } catch {
     preferenceWarning.value = 'Les paramètres précédents n’ont pas pu être restaurés.'
   }
@@ -62,7 +60,10 @@ const projects = computed(() => {
     project.runs.push(run)
     grouped.set(key, project)
   }
-  return [...grouped.values()].sort((a, b) => b.runs[0].startedAt.localeCompare(a.runs[0].startedAt))
+  return [...grouped.values()].map(project => ({
+    ...project,
+    runs: project.runs.map(run => ({ ...run, ordinal: auditOrdinal(run, runs.value ?? []) }))
+  })).sort((a, b) => b.runs[0].startedAt.localeCompare(a.runs[0].startedAt))
 })
 const visibleProjects = computed(() => projects.value.map(project => ({
   ...project,
@@ -99,7 +100,6 @@ async function submit() {
       body.append('axes', JSON.stringify(form.axes))
       body.append('model', form.model)
       body.append('noLlm', String(form.noLlm))
-      body.append('ecoindexUrl', form.ecoindexUrl)
       for (const file of selectedFiles.value) {
         const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
         body.append('files', file, file.name)
@@ -127,8 +127,8 @@ async function submit() {
 </script>
 
 <template>
-  <div class="space-y-7">
-    <header class="flex flex-wrap items-end justify-between gap-4">
+  <div class="dashboard-page">
+    <header class="dashboard-heading">
       <div>
         <p class="eyebrow">Espace de travail</p>
         <h1 class="page-title">Vos audits, au même endroit.</h1>
@@ -140,14 +140,13 @@ async function submit() {
       </div>
     </header>
 
-    <div class="grid items-start gap-6 xl:grid-cols-[minmax(19rem,0.8fr)_minmax(0,1.5fr)]">
-      <section class="surface-card p-5 sm:p-6" aria-labelledby="new-audit">
+    <div class="dashboard-columns grid items-start gap-6 xl:grid-cols-[minmax(19rem,0.8fr)_minmax(0,1.5fr)]">
+      <section class="dashboard-form surface-card p-5 sm:p-6" aria-labelledby="new-audit">
         <div class="mb-5 flex items-start justify-between gap-4">
           <div>
             <p class="eyebrow">Démarrer</p>
             <h2 id="new-audit" class="section-title">Nouvel audit</h2>
           </div>
-          <span class="icon-badge" aria-hidden="true">+</span>
         </div>
 
         <div class="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1" role="group" aria-label="Source du projet">
@@ -188,13 +187,6 @@ async function submit() {
             <p class="field-help">Maximum 30 Mo et 3 000 fichiers. Les sources sont supprimées après l’audit.</p>
           </div>
 
-          <div>
-            <label for="ecoindex-url" class="field-label">URL du site à mesurer <span class="font-normal text-slate-500">— facultatif</span></label>
-            <input id="ecoindex-url" v-model="form.ecoindexUrl" type="url" class="field mt-1.5"
-              placeholder="https://mon-site.fr" />
-            <p class="field-help">EcoIndex mesure le site publié, pas le dépôt de code.</p>
-          </div>
-
           <fieldset>
             <legend class="field-label">Axes d’audit</legend>
             <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
@@ -227,8 +219,8 @@ async function submit() {
         </form>
       </section>
 
-      <section class="space-y-5" aria-labelledby="projects-heading">
-        <div class="flex flex-wrap items-end justify-between gap-3">
+      <section class="dashboard-history" aria-labelledby="projects-heading">
+        <div class="history-heading flex flex-wrap items-end justify-between gap-3">
           <div>
             <p class="eyebrow">Historique</p>
             <h2 id="projects-heading" class="section-title">Projets & rapports</h2>
@@ -238,39 +230,41 @@ async function submit() {
             placeholder="Rechercher un projet…" />
         </div>
 
-        <div v-if="!runs?.length" class="surface-card empty-state">
-          <span class="icon-badge mx-auto" aria-hidden="true">↗</span>
-          <h3 class="mt-4 font-semibold">Votre espace est prêt</h3>
-          <p class="mt-1 text-sm text-slate-600">Lancez un audit : ses rapports seront automatiquement classés dans le dossier du projet.</p>
-        </div>
+        <div class="history-scroll">
+          <div v-if="!runs?.length" class="surface-card empty-state">
+            <span class="icon-badge mx-auto" aria-hidden="true">↗</span>
+            <h3 class="mt-4 font-semibold">Votre espace est prêt</h3>
+            <p class="mt-1 text-sm text-slate-600">Lancez un audit : ses rapports seront automatiquement classés dans le dossier du projet.</p>
+          </div>
 
-        <div v-else class="space-y-3">
-          <details v-for="project in visibleProjects" :key="project.key" class="project-group" open>
-            <summary class="project-heading">
-              <span class="project-folder" aria-hidden="true">▰</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-semibold">{{ project.name }}</span>
-                <span class="block text-xs text-slate-500">{{ project.runs.length }} rapport(s)</span>
-              </span>
-              <span class="text-xs text-slate-500">▾</span>
-            </summary>
-            <ul class="divide-y divide-slate-100">
-              <li v-for="run in project.runs" :key="run.id">
-                <NuxtLink :to="`/runs/${run.id}`" class="run-row">
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-medium">{{ fmtDate(run.startedAt) }}</span>
-                    <span class="mt-1 block truncate text-xs text-slate-500">
-                      {{ run.noLlm ? 'Règles statiques' : `IA · ${run.model}` }}
-                      <template v-if="run.total !== null"> · {{ run.total }} constat(s)</template>
+          <div v-else class="space-y-3">
+            <details v-for="project in visibleProjects" :key="project.key" class="project-group" open>
+              <summary class="project-heading">
+                <span class="project-folder" aria-hidden="true">▰</span>
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate font-semibold">{{ project.name }}</span>
+                  <span class="block text-xs text-slate-500">{{ project.runs.length }} rapport(s)</span>
+                </span>
+                <span class="text-xs text-slate-500">▾</span>
+              </summary>
+              <ul class="divide-y divide-slate-100">
+                <li v-for="run in project.runs" :key="run.id">
+                  <NuxtLink :to="`/runs/${run.id}`" class="run-row">
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-sm font-medium">{{ auditName(run.ordinal, run.startedAt) }}</span>
+                      <span class="mt-1 block truncate text-xs text-slate-500">
+                        {{ run.noLlm ? 'Règles statiques' : `IA · ${run.model}` }}
+                        <template v-if="run.total !== null"> · {{ run.total }} constat(s)</template>
+                      </span>
                     </span>
-                  </span>
-                  <span :class="['badge', STATUS_UI[run.status]?.cls]">{{ STATUS_UI[run.status]?.label }}</span>
-                  <span class="text-slate-400" aria-hidden="true">→</span>
-                </NuxtLink>
-              </li>
-            </ul>
-          </details>
-          <p v-if="!visibleProjects.length" class="surface-card p-5 text-sm text-slate-600">Aucun projet ne correspond à cette recherche.</p>
+                    <span :class="['badge', STATUS_UI[run.status]?.cls]">{{ STATUS_UI[run.status]?.label }}</span>
+                    <span class="text-slate-400" aria-hidden="true">→</span>
+                  </NuxtLink>
+                </li>
+              </ul>
+            </details>
+            <p v-if="!visibleProjects.length" class="surface-card p-5 text-sm text-slate-600">Aucun projet ne correspond à cette recherche.</p>
+          </div>
         </div>
       </section>
     </div>

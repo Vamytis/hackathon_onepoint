@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import type { AuditReport } from '../../shared/types/audit'
 
 export const AXE_KEYS = ['accessibilite', 'securite', 'green']
 export const isRunId = (id: string) => /^[0-9a-f-]{36}$/.test(id)
@@ -18,9 +19,17 @@ const projectKey = (projectName: string) => {
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet'
   return `${identity}-${createHash('sha1').update(identity).digest('hex').slice(0, 8)}`
 }
+const safeProjectName = (projectName: string) => projectName.normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '-')
+  .replace(/^-+|-+$/g, '') || 'projet'
 
 async function readJson<T>(path: string): Promise<T | null> {
   try { return JSON.parse(await readFile(path, 'utf-8')) as T } catch { return null }
+}
+
+async function readReport(path: string): Promise<AuditReport | null> {
+  const stored = await readJson<AuditReport>(path)
+  return stored ? { repo: stored.repo, meta: stored.meta, findings: stored.findings } : null
 }
 
 function uploadedPath(root: string, input: string) {
@@ -68,18 +77,20 @@ export async function createRun(input: RunInput): Promise<RunMeta> {
     projectName, projectKey: key, status: 'running', startedAt: new Date().toISOString()
   }
   const dir = join(dataDir(), 'projects', key, meta.id)
-  const outDir = join(dir, 'out')
+  const reportsDir = join(dir, 'rapports')
   const sourceDir = join(dir, 'source')
-  await mkdir(outDir, { recursive: true })
+  const safeName = safeProjectName(projectName)
+  const reportName = `audit-${safeName}-${meta.startedAt.slice(0, 10)}-${meta.id.slice(0, 8)}.md`
+  const reportFile = join(reportsDir, reportName)
+  const projectReportsDir = join(process.cwd(), 'rapports', `${safeName}-${key.slice(-8)}`)
+  const projectReportFile = join(projectReportsDir, reportName)
+  await mkdir(reportsDir, { recursive: true })
   await writeFile(join(dir, 'meta.json'), JSON.stringify(meta, null, 2))
 
   let target: string
   try {
     if (input.uploadedFiles?.length) {
-      const sourceName = projectName
-      const safeSourceName = sourceName.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'projet'
-      target = join(sourceDir, safeSourceName)
+      target = join(sourceDir, safeName)
       await saveUploadedFiles(target, input.uploadedFiles)
     } else {
       target = /^(https:\/\/|git@)/i.test(input.repo) ? input.repo : resolve(process.cwd(), input.repo)
@@ -89,12 +100,11 @@ export async function createRun(input: RunInput): Promise<RunMeta> {
     throw error
   }
 
-  const args = ['audit_agent.py', target, '--out', outDir, '--axes', input.axes.join(',')]
+  const args = ['audit_agent.py', target, '--out', reportFile, '--axes', input.axes.join(',')]
   args.push(...(input.noLlm ? ['--no-llm'] : ['--model', input.model]))
   if (!input.uploadedFiles?.length && /^(https:\/\/|git@)/i.test(input.repo)) {
     args.push('--work-dir', sourceDir)
   }
-  if (input.ecoindexUrl) args.push('--ecoindex-url', input.ecoindexUrl)
   if (input.maxCalls) args.push('--max-calls', String(input.maxCalls))
 
   const log = createWriteStream(join(dir, 'log.txt'))
@@ -108,13 +118,26 @@ export async function createRun(input: RunInput): Promise<RunMeta> {
   const finish = async (ok: boolean, note = '') => {
     if (ended) return
     ended = true
-    if (note) log.write(note)
+    let finalOk = ok
+    let finalNote = note
+    if (ok) {
+      try {
+        await mkdir(projectReportsDir, { recursive: true })
+        await copyFile(reportFile, projectReportFile)
+        await copyFile(reportFile.replace(/\.md$/i, '.json'), projectReportFile.replace(/\.md$/i, '.json'))
+        finalNote += `\nRapports Markdown et JSON enregistrés dans ${projectReportsDir}\n`
+      } catch (error) {
+        finalOk = false
+        finalNote += `\nImpossible de copier les rapports dans ${projectReportsDir} : ${error instanceof Error ? error.message : String(error)}\n`
+      }
+    }
+    if (finalNote) log.write(finalNote)
     await rm(sourceDir, { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
       log.write(`\nImpossible de supprimer les sources temporaires : ${error.message}\n`)
     })
     log.end()
     await writeFile(join(dir, 'meta.json'), JSON.stringify({
-      ...meta, status: ok ? 'done' : 'error', endedAt: new Date().toISOString()
+      ...meta, status: finalOk ? 'done' : 'error', endedAt: new Date().toISOString()
     }, null, 2))
   }
   child.on('error', error => { void finish(false, `\nImpossible de lancer Python : ${error.message}\n`) })
@@ -130,12 +153,16 @@ export async function getRun(id: string): Promise<RunDetail | null> {
   const projectName = storedMeta.projectName?.trim() || repoName(storedMeta.repo)
   const meta = { ...storedMeta, projectName, projectKey: projectKey(projectName) }
   const log = (await readFile(join(dir, 'log.txt'), 'utf-8').catch(() => '')).slice(-4000)
-  let report: Report | null = null
-  for (const folder of await readdir(join(dir, 'out')).catch(() => [] as string[])) {
-    const stored = await readJson<Report>(join(dir, 'out', folder, 'rapport.json'))
-    if (stored) {
-      report = { ecoindex: null, ecoindexError: null, ...stored }
-      break
+  let report: AuditReport | null = null
+  for (const file of await readdir(join(dir, 'rapports')).catch(() => [] as string[])) {
+    if (!file.endsWith('.json')) continue
+    report = await readReport(join(dir, 'rapports', file))
+    if (report) break
+  }
+  if (!report) {
+    for (const folder of await readdir(join(dir, 'out')).catch(() => [] as string[])) {
+      report = await readReport(join(dir, 'out', folder, 'rapport.json'))
+      if (report) break
     }
   }
   return { meta, log, report }
@@ -165,6 +192,11 @@ export async function listRuns(): Promise<RunSummary[]> {
 export async function readMarkdown(id: string) {
   const dir = await findRunDir(id)
   if (!dir) return null
+  for (const file of await readdir(join(dir, 'rapports')).catch(() => [] as string[])) {
+    if (!file.endsWith('.md')) continue
+    const text = await readFile(join(dir, 'rapports', file), 'utf-8').catch(() => null)
+    if (text) return { name: file.replace(/[^\w.-]/g, '_'), text }
+  }
   const out = join(dir, 'out')
   for (const folder of await readdir(out).catch(() => [] as string[])) {
     const text = await readFile(join(out, folder, 'rapport.md'), 'utf-8').catch(() => null)

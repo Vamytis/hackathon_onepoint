@@ -4,10 +4,16 @@ export default defineEventHandler(async (event) => {
   if (!run?.report) throw createError({ statusCode: 404, statusMessage: 'Données du rapport introuvables.' })
 
   const format = getQuery(event).format === 'csv' ? 'csv' : 'json'
-  const project = (run.meta.projectName || repoName(run.meta.repo)).replace(/[^\w.-]/g, '_')
+  const projectRuns = (await listRuns())
+    .filter(item => item.projectKey === run.meta.projectKey)
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+  const ordinal = Math.max(1, projectRuns.findIndex(item => item.id === id) + 1)
+  const project = (run.meta.projectName || repoName(run.meta.repo)).normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'projet'
+  const name = `${project}-audit-${String(ordinal || 1).padStart(2, '0')}-${run.meta.startedAt.slice(0, 10)}`
   if (format === 'json') {
     setHeader(event, 'Content-Type', 'application/json; charset=utf-8')
-    setHeader(event, 'Content-Disposition', `attachment; filename="audit-${project}.json"`)
+    setHeader(event, 'Content-Disposition', `attachment; filename="${name}.json"`)
     return { meta: run.meta, report: run.report }
   }
 
@@ -17,13 +23,13 @@ export default defineEventHandler(async (event) => {
     return `"${safe.replaceAll('"', '""')}"`
   }
   const rows = [
-    ['axe', 'severite', 'titre', 'fichier', 'ligne', 'correction', 'source', 'extrait'],
+    ['axe', 'severite', 'titre', 'fichier', 'ligne', 'correction', 'source', 'extrait', 'contexte'],
     ...run.report.findings.map(finding => [
       finding.axe, finding.severite, finding.titre, finding.fichier, finding.ligne,
-      finding.correction, finding.source, finding.extrait
+      finding.correction, finding.source, finding.extrait, finding.contexte ?? ''
     ])
   ]
   setHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
-  setHeader(event, 'Content-Disposition', `attachment; filename="audit-${project}.csv"`)
+  setHeader(event, 'Content-Disposition', `attachment; filename="${name}.csv"`)
   return '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n')
 })

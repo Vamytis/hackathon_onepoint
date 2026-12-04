@@ -3,7 +3,6 @@
 """
 Socle commun de l'agent d'audit
 """
-import asyncio
 import hashlib
 import json
 import os
@@ -42,9 +41,10 @@ def rules(raw):
     return [(re.compile(p, re.I | re.S), s, t, c, e) for p, s, t, c, e in raw]
 
 
-def F(axe, sev, titre, fichier, ligne, correction, source="statique", extrait=""):
+def F(axe, sev, titre, fichier, ligne, correction, source="statique", extrait="", contexte=""):
     return {"axe": axe, "severite": sev, "titre": titre, "fichier": str(fichier).replace("\\", "/"),
-            "ligne": ligne, "correction": correction, "source": source, "extrait": extrait}
+            "ligne": ligne, "correction": correction, "source": source, "extrait": extrait,
+            "contexte": contexte}
 
 
 def line_of(text: str, offset: int) -> int:
@@ -54,6 +54,14 @@ def line_of(text: str, offset: int) -> int:
 def snippet(text: str, line: int) -> str:
     lines = text.splitlines()
     return lines[line - 1].strip()[:140] if 0 < line <= len(lines) else ""
+
+
+def context_snippet(lines: list[str], line: int, radius: int = 2) -> str:
+    if not 0 < line <= len(lines):
+        return ""
+    start = max(0, line - radius - 1)
+    end = min(len(lines), line + radius)
+    return "\n".join(f"{index + 1}: {lines[index][:240]}" for index in range(start, end))
 
 
 def json_line(text: str, key: str):
@@ -94,22 +102,6 @@ def list_tracked(repo: Path):
     return files
 
 
-def scrape_ecoindex(url: str):
-    try:
-        from ecoindex.scraper import EcoindexScraper
-    except ModuleNotFoundError as error:
-        if error.name not in {"ecoindex", "ecoindex.scraper"}:
-            raise
-        raise RuntimeError(
-            "EcoIndex Scraper est absent de l’interpréteur Python utilisé. "
-            "Utilisez Python 3.10–3.12, installez agent/requirements.txt, "
-            "puis lancez « python -m camoufox fetch » et configurez PYTHON_BIN."
-        ) from error
-
-    result = asyncio.run(EcoindexScraper(url=url).get_page_analysis())
-    return result.model_dump(mode="json")
-
-
 def is_skipped(rel: Path) -> bool:
     return any(part in SKIP_DIRS for part in rel.parts[:-1]) or rel.name in LOCKFILES \
         or rel.name.endswith(".min.js") or rel.name.endswith(".map")
@@ -129,6 +121,7 @@ def read_text(path: Path):
 # --------------------------------------------------------------------------- #
 def static_scan(repo: Path, tracked, axes):
     findings = []
+    source_lines_by_file = {}
     for ax in axes:
         findings += ax.scan_repo(repo, tracked)
     for rel in tracked:
@@ -137,6 +130,8 @@ def static_scan(repo: Path, tracked, axes):
         text = read_text(repo / rel)
         if text is None:
             continue
+        source_lines = text.splitlines()
+        source_lines_by_file[rel.as_posix()] = source_lines
         ext = rel.suffix.lower() or rel.name.lower()  # ".env" -> ".env"
         for ax in axes:
             for rx, sev, titre, corr, exts in ax.RULES:
@@ -144,8 +139,16 @@ def static_scan(repo: Path, tracked, axes):
                     continue
                 for m in rx.finditer(text):
                     ln = line_of(text, m.start())
-                    findings.append(F(ax.KEY, sev, titre, rel, ln, corr, extrait=snippet(text, ln)))
+                    findings.append(F(ax.KEY, sev, titre, rel, ln, corr,
+                                      extrait=snippet(text, ln),
+                                      contexte=context_snippet(source_lines, ln)))
             findings += ax.scan_file(rel, text)
+    for finding in findings:
+        line = finding.get("ligne")
+        if not finding.get("contexte") and isinstance(line, int):
+            source_lines = source_lines_by_file.get(finding["fichier"])
+            if source_lines is not None:
+                finding["contexte"] = context_snippet(source_lines, line)
     return findings
 
 
@@ -254,14 +257,15 @@ def agent_scan(repo, tracked, agent: Agent, axes, max_calls):
         text = read_text(repo / rel)
         if text is None or len(text) > 60_000:
             continue
+        file_lines = text.splitlines()
         for ax in axes:
             if ax.applies(rel):
                 for start, lines in chunks(text):
-                    tasks.append((ax, rel, start, lines))
+                    tasks.append((ax, rel, start, lines, file_lines))
     if max_calls:
         tasks = tasks[:max_calls]
     print(f"[agent] {len(tasks)} tâche(s) courte(s) à confier à OpenCode ({agent.model})")
-    for i, (ax, rel, start, lines) in enumerate(tasks, 1):
+    for i, (ax, rel, start, lines, file_lines) in enumerate(tasks, 1):
         if not agent.enabled:
             break
         print(f"[agent] {i}/{len(tasks)} {ax.KEY:<13} {rel}:{start}")
@@ -270,7 +274,8 @@ def agent_scan(repo, tracked, agent: Agent, axes, max_calls):
             continue
         for ln, titre, sev, corr in parse_agent_output(out, start, start + len(lines) - 1):
             findings.append(F(ax.KEY, sev, titre, rel, ln, corr or "À corriger.",
-                              source=f"agent ({agent.model})", extrait=lines[ln - start].strip()[:140]))
+                              source=f"agent ({agent.model})", extrait=lines[ln - start].strip()[:140],
+                              contexte=context_snippet(file_lines, ln)))
     return findings
 
 
@@ -321,8 +326,13 @@ def render_report(repo_name, findings, meta, axes):
             L.append("_Aucun problème détecté._")
         for f in items:
             loc = f"{f['fichier']}:{f['ligne']}" if f["ligne"] else f["fichier"]
-            L += [f"### [{f['severite'].upper()}] {f['titre']}", "", f"- Fichier : `{loc}`"]
-            if f["extrait"]:
-                L.append(f"- Extrait : `{f['extrait'].replace('`', chr(39))}`")
-            L += [f"- Piste de correction : {f['correction']}", f"- Détecté par : {f['source']}", ""]
+            L += [f"### [{f['severite'].upper()}] {f['titre']}", "", f"**Fichier :** `{loc}`"]
+            context = f.get("contexte") or f.get("extrait")
+            if context:
+                fence = "```"
+                while fence in context:
+                    fence += "`"
+                L += ["", "**Contexte**", "", f"{fence}text", context, fence]
+            L += ["", "**Correction recommandée**", "", f["correction"],
+                  "", f"_Détecté par : {f['source']}_", ""]
     return "\n".join(L) + "\n"

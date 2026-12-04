@@ -16,6 +16,8 @@ const comparisonId = ref('')
 const fixSuggestions = reactive<Record<number, FixSuggestion>>({})
 const fixErrors = reactive<Record<number, string>>({})
 const fixBusy = ref<number | null>(null)
+const copiedIndex = ref<number | null>(null)
+const exportError = ref('')
 const findings = computed(() => data.value?.report?.findings ?? [])
 const projectRuns = computed(() => (history.value ?? [])
   .filter(run => run.id !== id && run.status === 'done' && run.total !== null && (
@@ -47,7 +49,7 @@ const matchesFilters = (finding: Finding, includeFile = true) =>
   (!filters.severity || finding.severite === filters.severity) &&
   (!filters.source || (filters.source === 'ia' ? finding.source.startsWith('agent') : !finding.source.startsWith('agent'))) &&
   (!includeFile || !filters.file || finding.fichier === filters.file) &&
-  (!filters.query || `${finding.titre} ${finding.fichier} ${finding.extrait}`.toLowerCase().includes(filters.query.toLowerCase()))
+  (!filters.query || `${finding.titre} ${finding.fichier} ${finding.extrait} ${finding.contexte ?? ''}`.toLowerCase().includes(filters.query.toLowerCase()))
 const shownEntries = computed(() => findings.value
   .map((finding, index) => ({ finding, index }))
   .filter(({ finding }) => matchesFilters(finding)))
@@ -73,13 +75,7 @@ function resetFilters() {
 }
 
 function auditLabel(run: RunSummary) {
-  const projectRuns = (history.value ?? [])
-    .filter(item => item.projectKey === run.projectKey)
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-  const position = projectRuns.findIndex(item => item.id === run.id) + 1
-  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'Europe/Paris' })
-    .format(new Date(run.startedAt))
-  return `Audit ${position ? `n°${position}` : ''} · ${date} · ${run.total ?? '—'} constat(s)`
+  return `${auditName(auditOrdinal(run, history.value ?? []), run.startedAt)} · ${run.total ?? '—'} constat(s)`
 }
 
 function requestError(error: unknown) {
@@ -91,10 +87,12 @@ function requestError(error: unknown) {
   return 'La génération de la proposition a échoué.'
 }
 
-async function requestFix(finding: Finding, index: number) {
+async function requestFix(index: number) {
   if (fixBusy.value !== null) return
   fixBusy.value = index
   fixErrors[index] = ''
+  copiedIndex.value = null
+  delete fixSuggestions[index]
   try {
     fixSuggestions[index] = await $fetch<FixSuggestion>(`/api/runs/${id}/findings/${index}/fix`, {
       method: 'POST'
@@ -106,25 +104,58 @@ async function requestFix(finding: Finding, index: number) {
   }
 }
 
-async function copySuggestion(index: number) {
+function copyWithFallback(value: string) {
+  const input = document.createElement('textarea')
+  input.value = value
+  input.setAttribute('readonly', '')
+  Object.assign(input.style, { position: 'fixed', opacity: '0', inset: '0 auto auto 0' })
+  document.body.append(input)
+  input.select()
   try {
-    await navigator.clipboard.writeText(fixSuggestions[index]?.patch ?? '')
-  } catch {
-    fixErrors[index] = 'Impossible de copier la proposition depuis ce navigateur.'
+    return document.execCommand('copy')
+  } finally {
+    input.remove()
   }
 }
 
+async function copyCode(index: number) {
+  const code = fixSuggestions[index]?.code.trim()
+  if (!code) {
+    fixErrors[index] = 'L’IA n’a pas fourni de bloc de code prêt à copier.'
+    return
+  }
+  fixErrors[index] = ''
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard API indisponible')
+    await navigator.clipboard.writeText(code)
+  } catch {
+    try {
+      if (!copyWithFallback(code)) throw new Error('Échec de la copie')
+    } catch {
+      fixErrors[index] = 'La copie a échoué. Sélectionnez le code et copiez-le manuellement.'
+      return
+    }
+  }
+  copiedIndex.value = index
+}
+
 function exportCsv() {
+  const meta = data.value?.meta
+  if (!meta) {
+    exportError.value = 'Les données du rapport ne sont plus disponibles.'
+    return
+  }
+  exportError.value = ''
   const cell = (value: unknown) => {
     const text = String(value ?? '')
     const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
     return `"${safe.replaceAll('"', '""')}"`
   }
   const rows = [
-    ['axe', 'severite', 'titre', 'fichier', 'ligne', 'correction', 'source', 'extrait'],
+    ['axe', 'severite', 'titre', 'fichier', 'ligne', 'correction', 'source', 'extrait', 'contexte'],
     ...shown.value.map(finding => [
       finding.axe, finding.severite, finding.titre, finding.fichier, finding.ligne,
-      finding.correction, finding.source, finding.extrait
+      finding.correction, finding.source, finding.extrait, finding.contexte ?? ''
     ])
   ]
   const blob = new Blob(['\ufeff', rows.map(row => row.map(cell).join(',')).join('\r\n')], {
@@ -133,7 +164,8 @@ function exportCsv() {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `audit-${data.value?.meta.projectName || repoName(data.value?.meta.repo ?? 'rapport')}-constats.csv`
+  const ordinal = auditOrdinal(meta, history.value ?? [])
+  link.download = `${fileSafeName(meta.projectName || repoName(meta.repo))}-${auditFileName(ordinal, meta.startedAt)}-constats.csv`
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
@@ -181,12 +213,16 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
           <h1 class="page-title truncate">{{ data.meta.projectName || repoName(data.meta.repo) }}</h1>
           <span :class="['badge', STATUS_UI[data.meta.status]?.cls]">{{ STATUS_UI[data.meta.status]?.label }}</span>
         </div>
-        <p class="mt-1 text-sm text-slate-600">{{ fmtDate(data.meta.startedAt) }} · {{ data.report?.meta.files ?? '—' }} fichiers analysés</p>
+        <p class="mt-1 text-sm text-slate-600">
+          {{ auditName(auditOrdinal(data.meta, history ?? []), data.meta.startedAt) }}
+          · {{ data.report?.meta.files ?? '—' }} fichiers analysés
+        </p>
       </div>
       <div v-if="data.report" class="flex flex-wrap gap-2">
         <a :href="`/api/runs/${id}/export?format=json`" class="btn btn-secondary">Exporter JSON</a>
         <button type="button" class="btn" :disabled="!shown.length" @click="exportCsv">Exporter CSV ({{ shown.length }})</button>
       </div>
+      <p v-if="exportError" role="alert" class="w-full text-sm text-red-800">{{ exportError }}</p>
     </header>
 
     <section v-if="!data.report" class="surface-card p-5" aria-labelledby="log-title">
@@ -217,34 +253,6 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
         </button>
       </section>
 
-      <section>
-        <article class="surface-card p-5" aria-labelledby="ecoindex-heading">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p class="eyebrow">Impact web</p>
-              <h2 id="ecoindex-heading" class="section-title">EcoIndex</h2>
-            </div>
-            <span v-if="data.report.ecoindex" class="eco-grade">{{ data.report.ecoindex.grade ?? '—' }}</span>
-          </div>
-          <div v-if="data.report.ecoindex" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.score ?? '—' }}<small>/100</small></strong><span>Score</span></div>
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.ges ?? '—' }}<small> gCO₂e</small></strong><span>GES estimés</span></div>
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.nodes }}</strong><span>Nœuds DOM</span></div>
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.requests }}</strong><span>Requêtes</span></div>
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.size }}<small> Ko</small></strong><span>Poids mesuré</span></div>
-            <div class="eco-stat"><strong>{{ data.report.ecoindex.water ?? '—' }}<small> cl</small></strong><span>Eau estimée</span></div>
-          </div>
-          <p v-else-if="data.report.ecoindexError" role="status" class="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-            Mesure indisponible : {{ data.report.ecoindexError }}
-            <span v-if="data.report.ecoindexError.includes('No module named') || data.report.ecoindexError.includes('EcoIndex Scraper est absent')"
-              class="mt-1 block text-xs">Le scraper exige Python 3.10–3.12, ses dépendances et Camoufox installés dans le même environnement que celui configuré par <code>PYTHON_BIN</code>.</span>
-          </p>
-          <p v-else class="mt-4 text-sm text-slate-600">Aucune URL de site n’a été fournie pour cet audit.</p>
-          <a v-if="data.report.ecoindex?.url" :href="data.report.ecoindex.url" target="_blank" rel="noreferrer"
-            class="mt-3 inline-block truncate text-xs text-brand underline">{{ data.report.ecoindex.url }}</a>
-        </article>
-      </section>
-
       <section class="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,0.8fr)]">
         <article class="surface-card min-w-0 p-5" aria-labelledby="findings-title">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -262,16 +270,16 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
             <input id="finding-search" v-model="filters.query" type="search" class="field"
               placeholder="Titre, fichier, extrait…" />
             <label class="sr-only" for="finding-severity">Filtrer par sévérité</label>
-            <select id="finding-severity" v-model="filters.severity" class="field">
+            <select id="finding-severity" v-model="filters.severity" class="field select-field">
               <option value="">Toutes les sévérités</option>
               <option v-for="severity in SEVERITIES" :key="severity" :value="severity">{{ severity }}</option>
             </select>
             <label class="sr-only" for="finding-source">Filtrer par source</label>
-            <select id="finding-source" v-model="filters.source" class="field">
+            <select id="finding-source" v-model="filters.source" class="field select-field">
               <option value="">Toutes les sources</option><option value="statique">Règles statiques</option><option value="ia">Agent IA</option>
             </select>
             <label class="sr-only" for="finding-axis">Filtrer par axe</label>
-            <select id="finding-axis" v-model="filters.axis" class="field">
+            <select id="finding-axis" v-model="filters.axis" class="field select-field">
               <option value="">Tous les axes</option>
               <option v-for="axis in data.meta.axes" :key="axis" :value="axis">{{ axeLabel(axis) }}</option>
             </select>
@@ -295,14 +303,14 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
                   <span class="text-right text-xs text-slate-500">{{ axeLabel(finding.axe) }}<br>{{ finding.source.startsWith('agent') ? 'Agent IA' : 'Statique' }}</span>
                 </summary>
                 <div class="finding-content">
-                  <code v-if="finding.extrait" class="block overflow-x-auto rounded-lg bg-slate-100 p-3 text-xs">{{ finding.extrait }}</code>
+                  <pre v-if="finding.contexte || finding.extrait" class="overflow-x-auto rounded-lg bg-slate-100 p-3 text-xs leading-relaxed"><code>{{ finding.contexte || finding.extrait }}</code></pre>
                   <p class="mt-3 text-sm"><strong>Correction :</strong> {{ finding.correction }}</p>
                 </div>
               </details>
               <div class="finding-ai">
                 <button type="button" class="btn btn-secondary"
                   :disabled="fixBusy !== null"
-                  @click="requestFix(finding, index)">
+                  @click="requestFix(index)">
                   {{ fixBusy === index ? 'Analyse IA en cours…' : 'Proposer une correction avec l’IA' }}
                 </button>
                 <p v-if="fixErrors[index]" role="alert" class="mt-2 text-sm text-red-800">
@@ -310,15 +318,54 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
                 </p>
                 <section v-if="fixSuggestions[index]" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4" aria-label="Proposition de correction IA">
                   <div class="flex flex-wrap items-start justify-between gap-2">
-                    <h3 class="font-semibold text-slate-900">Proposition de correction</h3>
-                    <button type="button" class="text-sm font-semibold text-brand underline"
-                      @click="copySuggestion(index)">Copier le patch</button>
+                    <div>
+                      <p class="eyebrow">Proposition IA</p>
+                      <h3 class="mt-1 font-semibold text-slate-900">Correction suggérée</h3>
+                    </div>
                   </div>
-                  <p class="mt-3 whitespace-pre-wrap text-sm text-slate-700">{{ fixSuggestions[index].analysis }}</p>
-                  <p class="mt-3 whitespace-pre-wrap text-sm"><strong>Changement suggéré :</strong> {{ fixSuggestions[index].proposedFix }}</p>
-                  <pre class="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{{ fixSuggestions[index].patch }}</pre>
-                  <p class="mt-3 whitespace-pre-wrap text-xs text-slate-600"><strong>À vérifier :</strong> {{ fixSuggestions[index].validation }}</p>
-                  <p class="mt-3 text-xs text-slate-500">Suggestion basée sur l’extrait disponible. Aucun fichier n’est modifié automatiquement.</p>
+                  <p v-if="fixSuggestions[index].formatWarning" role="status" class="mt-3 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">
+                    {{ fixSuggestions[index].formatWarning }} Le texte brut n’a pas été vérifié et n’est pas proposé comme code prêt à copier.
+                  </p>
+                  <p v-if="fixSuggestions[index].reliabilityWarning" role="status" class="mt-3 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">
+                    {{ fixSuggestions[index].reliabilityWarning }}
+                  </p>
+                  <pre v-if="fixSuggestions[index].rawResponse" class="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-4 text-sm text-slate-800">{{ fixSuggestions[index].rawResponse }}</pre>
+                  <template v-else>
+                    <div class="mt-4 space-y-4">
+                      <section>
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Analyse</h4>
+                        <p class="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{{ fixSuggestions[index].analysis }}</p>
+                      </section>
+                      <section v-if="fixSuggestions[index].evidence">
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Preuve dans l’extrait</h4>
+                        <pre class="mt-1 overflow-x-auto rounded-lg bg-white p-3 text-xs leading-relaxed text-slate-700"><code>{{ fixSuggestions[index].evidence }}</code></pre>
+                      </section>
+                      <section>
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Étapes de correction</h4>
+                        <p class="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{{ fixSuggestions[index].proposedFix }}</p>
+                      </section>
+                      <section>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Code à copier</h4>
+                          <button type="button" class="text-sm font-semibold text-brand underline"
+                            :disabled="!fixSuggestions[index].code"
+                            @click="copyCode(index)">
+                            {{ copiedIndex === index ? 'Code copié' : 'Copier le code' }}
+                          </button>
+                        </div>
+                        <pre v-if="fixSuggestions[index].code" class="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-950 p-4 text-xs leading-relaxed text-slate-100"><code>{{ fixSuggestions[index].code }}</code></pre>
+                        <p v-else class="mt-2 rounded-lg bg-white p-3 text-sm text-slate-600">L’IA n’a pas proposé de remplacement fiable avec le seul extrait disponible.</p>
+                      </section>
+                      <section>
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Vérifications</h4>
+                        <p class="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{{ fixSuggestions[index].validation }}</p>
+                      </section>
+                    </div>
+                    <p class="mt-4 border-t border-emerald-200 pt-3 text-xs text-slate-500">
+                      Vérifiez la proposition dans son contexte : le fichier complet n’est pas conservé et aucun fichier n’est modifié automatiquement.
+                      Après correction, relancez l’audit sur le dossier mis à jour ou sur le commit GitHub publié; les rapports précédents restent inchangés.
+                    </p>
+                  </template>
                 </section>
               </div>
             </li>
@@ -348,7 +395,7 @@ const diff = computed(() => compare(findings.value, comparisonFindings.value))
             <p v-if="comparisonError" role="alert" class="mt-3 text-sm text-red-800">{{ comparisonError }}</p>
             <template v-else-if="comparison">
               <label for="comparison" class="field-label mt-4 block">Comparer avec</label>
-              <select id="comparison" v-model="comparisonId" class="field mt-1.5">
+              <select id="comparison" v-model="comparisonId" class="field select-field mt-1.5">
                 <option v-for="run in projectRuns" :key="run.id" :value="run.id">{{ auditLabel(run) }}</option>
               </select>
               <div class="mt-4 grid grid-cols-3 gap-2 text-center">
